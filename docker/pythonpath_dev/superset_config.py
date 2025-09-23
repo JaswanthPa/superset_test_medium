@@ -23,6 +23,8 @@
 import logging
 import os
 import sys
+import jwt
+from flask import request, g
 
 from celery.schedules import crontab
 from flask_caching.backends.filesystemcache import FileSystemCache
@@ -30,7 +32,218 @@ from flask_caching.backends.filesystemcache import FileSystemCache
 import pymysql
 pymysql.install_as_MySQLdb()
 
-logger = logging.getLogger()
+# Initialize logger FIRST
+logger = logging.getLogger(__name__)
+
+# JWT Configuration
+JWT_SECRET = 'your-secret-key-change-this'
+JWT_ALGORITHM = 'HS256'
+
+def get_jwt_token():
+    """Extract JWT token from various sources"""
+    print("🔍 FLOW: Starting get_jwt_token()")
+    try:
+        # Try URL parameter first
+        print("🔍 FLOW: Checking URL parameters for token...")
+        token = request.args.get('token')
+        if token:
+            print(f"✅ FLOW: JWT token found in URL parameters (length: {len(token)})")
+            logger.debug("JWT token found in URL parameters")
+            return token
+            
+        print("❌ FLOW: No token in URL parameters")
+        
+        # Try Authorization header
+        print("🔍 FLOW: Checking Authorization header...")
+        auth_header = request.headers.get('Authorization')
+        if auth_header and auth_header.startswith('Bearer '):
+            token = auth_header.split(' ')[1]
+            print(f"✅ FLOW: JWT token found in Authorization header (length: {len(token)})")
+            logger.debug("JWT token found in Authorization header")
+            return token
+            
+        print("❌ FLOW: No token in Authorization header")
+        
+        # Try cookies
+        print("🔍 FLOW: Checking cookies for token...")
+        token = request.cookies.get('token')
+        if token:
+            print(f"✅ FLOW: JWT token found in cookies (length: {len(token)})")
+            logger.debug("JWT token found in cookies")
+            return token
+            
+        print("❌ FLOW: No token in cookies")
+        
+        # Try from session/context if available
+        print("🔍 FLOW: Checking Flask g context...")
+        if hasattr(g, 'jwt_token') and g.jwt_token:
+            print(f"✅ FLOW: JWT token found in Flask g context (length: {len(g.jwt_token)})")
+            logger.debug("JWT token found in Flask g context")
+            return g.jwt_token
+            
+        print("❌ FLOW: No token in Flask g context")
+        print("❌ FLOW: No JWT token found in any source")
+        logger.debug("No JWT token found in any source")
+        return None
+        
+    except Exception as e:
+        print(f"💥 FLOW ERROR: Error extracting JWT token: {e}")
+        logger.error(f"Error extracting JWT token: {e}")
+        return None
+
+def decode_jwt_payload():
+    """Decode JWT token and return payload"""
+    print("🔍 FLOW: Starting decode_jwt_payload()")
+    try:
+        token = get_jwt_token()
+        if not token:
+            print("❌ FLOW: No token received from get_jwt_token()")
+            return None
+            
+        print(f"🔍 FLOW: Attempting to decode JWT token (first 20 chars: {token[:20]}...)")
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        print(f"✅ FLOW: JWT successfully decoded!")
+        print(f"🔍 FLOW: Payload keys: {list(payload.keys())}")
+        print(f"🔍 FLOW: Username in payload: {payload.get('userName', 'NOT_FOUND')}")
+        print(f"🔍 FLOW: DistributorId in payload: {payload.get('distributorId', 'NOT_FOUND')}")
+        logger.debug(f"JWT payload decoded successfully for user: {payload.get('userName', 'unknown')}")
+        return payload
+        
+    except jwt.ExpiredSignatureError:
+        print("💥 FLOW ERROR: JWT token expired")
+        logger.warning("JWT token expired")
+        return None
+    except jwt.InvalidTokenError as e:
+        print(f"💥 FLOW ERROR: Invalid JWT token: {e}")
+        logger.warning(f"Invalid JWT token: {e}")
+        return None
+    except Exception as e:
+        print(f"💥 FLOW ERROR: JWT decoding error: {e}")
+        logger.error(f"JWT decoding error: {e}")
+        return None
+
+def get_current_distributor_id():
+    """Get distributor ID from JWT token"""
+    print("🔍 FLOW: Starting get_current_distributor_id()")
+    try:
+        payload = decode_jwt_payload()
+        if not payload:
+            print("❌ FLOW: No valid JWT payload found for distributor ID")
+            logger.debug("No valid JWT payload found for distributor ID")
+            return 'null'
+            
+        print("🔍 FLOW: Payload received, extracting distributorId...")
+        distributor_id = payload.get('distributorId')
+        if distributor_id:
+            print(f"✅ FLOW: Found distributorId: {distributor_id}")
+            logger.info(f"JWT: Retrieved distributorId {distributor_id} for user {payload.get('userName', 'unknown')}")
+            return distributor_id
+        else:
+            print("❌ FLOW: JWT token missing distributorId field")
+            logger.warning("JWT token missing distributorId field")
+            return 'null'
+            
+    except Exception as e:
+        print(f"💥 FLOW ERROR: Error getting distributor ID from JWT: {e}")
+        logger.error(f"Error getting distributor ID from JWT: {e}")
+        return 'null'
+
+def get_current_user_name():
+    """Get username from JWT token"""
+    print("🔍 FLOW: Starting get_current_user_name()")
+    try:
+        payload = decode_jwt_payload()
+        if not payload:
+            print("❌ FLOW: No valid JWT payload found for username")
+            logger.debug("No valid JWT payload found for username")
+            return 'null'
+            
+        print("🔍 FLOW: Payload received, extracting userName...")
+        user_name = payload.get('userName')
+        if user_name:
+            print(f"✅ FLOW: Found userName: {user_name}")
+            logger.info(f"JWT: Retrieved userName {user_name}")
+            return user_name
+        else:
+            print("❌ FLOW: JWT token missing userName field")
+            logger.warning("JWT token missing userName field")
+            return 'null'
+            
+    except Exception as e:
+        print(f"💥 FLOW ERROR: Error getting username from JWT: {e}")
+        logger.error(f"Error getting username from JWT: {e}")
+        return 'null'
+
+def get_current_user_role():
+    """Get user role from JWT token"""
+    try:
+        payload = decode_jwt_payload()
+        if not payload:
+            return 'null'
+            
+        role = payload.get('role')
+        if role:
+            logger.info(f"JWT: Retrieved role {role}")
+            return role
+        else:
+            logger.warning("JWT token missing role field")
+            return 'null'
+            
+    except Exception as e:
+        logger.error(f"Error getting role from JWT: {e}")
+        return 'null'
+
+# Debug function to see what's in the JWT
+def debug_jwt():
+    """Debug function to see JWT contents"""
+    import json
+    print("🔍 FLOW: Starting debug_jwt()")
+    try:
+        payload = decode_jwt_payload()
+        if payload:
+            print("✅ FLOW: Payload found, creating debug info...")
+            debug_info = {
+                'distributorId': payload.get('distributorId'),
+                'userName': payload.get('userName'),
+                'role': payload.get('role'),
+                'exp': payload.get('exp'),
+                'iat': payload.get('iat'),
+                'all_keys': list(payload.keys())
+            }
+            print(f"🔍 FLOW: Debug info created: {debug_info}")
+            return json.dumps(debug_info)
+        print("❌ FLOW: No payload found")
+        return json.dumps({'error': 'No valid JWT found'})
+    except Exception as e:
+        print(f"💥 FLOW ERROR: Debug JWT error: {e}")
+        return json.dumps({'error': str(e)})
+
+def debug_request():
+    """Debug function to see request information"""
+    import json
+    print("🔍 FLOW: Starting debug_request()")
+    try:
+        debug_info = {
+            'url': str(request.url),
+            'args': dict(request.args),
+            'headers': dict(request.headers),
+            'cookies': dict(request.cookies),
+            'method': request.method
+        }
+        print(f"🔍 FLOW: Request debug info: {debug_info}")
+        return json.dumps(debug_info, indent=2)
+    except Exception as e:
+        print(f"💥 FLOW ERROR: Debug request error: {e}")
+        return json.dumps({'error': str(e)})
+
+# Make JWT functions available in Jinja templates
+JINJA_CONTEXT_ADDONS = {
+    'get_current_distributor_id': get_current_distributor_id,
+    'get_current_user_name': get_current_user_name,
+    'get_current_user_role': get_current_user_role,
+    'debug_jwt': debug_jwt,
+    'debug_request': debug_request,
+}
 
 DATABASE_DIALECT = os.getenv("DATABASE_DIALECT")
 DATABASE_USER = os.getenv("DATABASE_USER")
@@ -63,7 +276,6 @@ SQLALCHEMY_EXAMPLES_URI = os.getenv(
     ),
 )
 
-
 REDIS_HOST = os.getenv("REDIS_HOST", "redis")
 REDIS_PORT = os.getenv("REDIS_PORT", "6379")
 REDIS_CELERY_DB = os.getenv("REDIS_CELERY_DB", "0")
@@ -81,7 +293,6 @@ CACHE_CONFIG = {
 }
 DATA_CACHE_CONFIG = CACHE_CONFIG
 THUMBNAIL_CACHE_CONFIG = CACHE_CONFIG
-
 
 class CeleryConfig:
     broker_url = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_CELERY_DB}"
@@ -104,7 +315,6 @@ class CeleryConfig:
             "schedule": crontab(minute=10, hour=0),
         },
     }
-
 
 CELERY_CONFIG = CeleryConfig
 
@@ -133,8 +343,7 @@ CORS_OPTIONS = {
 }
 
 ALERT_REPORTS_NOTIFICATION_DRY_RUN = True
-WEBDRIVER_BASEURL = f"http://superset_app{os.environ.get('SUPERSET_APP_ROOT', '/')}/"  # When using docker compose baseurl should be http://superset_nginx{ENV{BASEPATH}}/  # noqa: E501
-# The base URL for the email report hyperlinks.
+WEBDRIVER_BASEURL = f"http://superset_app{os.environ.get('SUPERSET_APP_ROOT', '/')}/"
 WEBDRIVER_BASEURL_USER_FRIENDLY = (
     f"http://localhost:8888/{os.environ.get('SUPERSET_APP_ROOT', '/')}/"
 )
