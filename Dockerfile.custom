@@ -1,0 +1,20 @@
+# FROM apache/superset:latest
+# USER root
+
+# # Copy and install requirements
+# COPY docker/requirements-local.txt /app/docker/
+# RUN pip install -r /app/docker/requirements-local.txt
+# RUN pip install PyJWT==2.8.0
+
+# USER superset
+
+
+FROM apache/superset:latest
+USER root
+
+# Copy and install requirements
+COPY docker/requirements-local.txt /app/docker/
+RUN pip install -r /app/docker/requirements-local.txt
+RUN pip install PyJWT==2.8.0
+
+USER superset

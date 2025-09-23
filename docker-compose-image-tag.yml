@@ -57,7 +57,9 @@ services:
         required: true
       - path: docker/.env-local # optional override
         required: false
-    image: *superset-image
+    build:
+      context: .
+      dockerfile: Dockerfile.custom
     container_name: superset_app
     command: ["/app/docker/docker-bootstrap.sh", "app-gunicorn"]
     user: "root"
